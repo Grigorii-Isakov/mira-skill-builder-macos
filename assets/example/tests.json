@@ -1,0 +1,29 @@
+{
+  "skill_name": "local_epf_smoke",
+  "cases": [
+    {
+      "id": "basic_text",
+      "description": "Проверяет добавление префикса к обычной строке.",
+      "arguments": {
+        "text": "Проверка"
+      },
+      "expect": {
+        "mode": "exact",
+        "value": "EPF smoke OK: Проверка"
+      },
+      "timeout_seconds": 300
+    },
+    {
+      "id": "text_with_spaces",
+      "description": "Проверяет сохранение пробелов внутри переданного текста.",
+      "arguments": {
+        "text": "Два слова"
+      },
+      "expect": {
+        "mode": "exact",
+        "value": "EPF smoke OK: Два слова"
+      },
+      "timeout_seconds": 300
+    }
+  ]
+}
