@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+config.json
+*.local.json
+*.log
+*.epf
+*.cfe
+*.1CD
+*.1CL
+*.dt
+*.zip
+verification.json
+.env
+outputs/
