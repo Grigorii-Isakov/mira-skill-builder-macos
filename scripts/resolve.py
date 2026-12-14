@@ -22,7 +22,7 @@ from zlib import error as DeflateError
 
 
 KIT_ROOT = Path(__file__).resolve().parents[1]
-LOCAL_VERSION = "0.2.0"
+LOCAL_VERSION = "0.2.3"
 RESOLVER_VERSION = (0, 2, 0)
 EPF_CONTRACT = "local-skill-epf/1"
 LOCAL_TARGETS = {"1.0.4.90"}

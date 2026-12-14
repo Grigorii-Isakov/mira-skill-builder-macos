@@ -28,7 +28,7 @@ RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?")
 RESERVED_NAME = re.compile(r"CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", re.IGNORECASE)
 
 
-def json_object(data: bytes, label: str) -> dict:
+def json_object(data: bytes, label: str, *, number_parser=None) -> dict:
     def unique_fields(pairs):
         result = dict(pairs)
         if len(result) != len(pairs):
@@ -40,7 +40,7 @@ def json_object(data: bytes, label: str) -> dict:
 
     try:
         value = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique_fields,
-                           parse_constant=reject_constant)
+                           parse_constant=reject_constant, parse_int=number_parser, parse_float=number_parser)
     except (ValueError, UnicodeError) as error:
         raise builder.BuildError(f"{label}: некорректный JSON ({error}).") from error
     if not isinstance(value, dict):
@@ -370,6 +370,73 @@ def package(args) -> dict:
     return {"archive": str(final), "artifact_id": manifest["artifact_id"], "sha256": builder.sha256_file(final)}
 
 
+class JsonNumber(str):
+    """Исходное написание числа из захвата."""
+
+
+def exact_json(value) -> str:
+    if isinstance(value, JsonNumber):
+        return value
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{exact_json(key)}:{exact_json(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(map(exact_json, value)) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def native_input(args) -> dict:
+    try:
+        capture = json_object(args.capture.read_bytes(), "Захват COM", number_parser=JsonNumber)
+    except (builder.BuildError, RecursionError) as error:
+        raise builder.BuildError("Захват COM не содержит корректного JSON.") from error
+    results = capture.get("results")
+    if capture.keys() != {"results"} or not isinstance(results, list) or not results:
+        raise builder.BuildError("Ожидался непустой массив results в захвате COM.")
+    if not 0 <= args.index < len(results):
+        raise builder.BuildError("Индекс должен указывать на существующий элемент results.")
+    payload = results[args.index]
+    if payload in (None, [], {}) or isinstance(payload, str) and not payload.strip():
+        raise builder.BuildError("Выбранный результат COM пуст.")
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        errors = payload.get("errors")
+        if (error is not None and (not isinstance(error, str) or error.strip())
+                or (errors.strip() if isinstance(errors, str) else errors)
+                or payload.get("success") is False or payload.get("ok") is False
+                or payload.get("status") in ("error", "failed", "not_available")):
+            raise builder.BuildError("Выбранный результат COM содержит ошибку.")
+    result = {
+        "data": "Структура",
+        "value": {"value": payload},
+        "table": {"columns": [], "rows": [], "total": 0},
+        "documents": [],
+        "total": 0,
+        "_source": {
+            "display_name": "Учебная база",
+            "configuration_name": "Учебная конфигурация",
+            "infobase_id": "00000000-0000-0000-0000-000000000001",
+            "executor_id": "native-input-fixture",
+            "role": "primary",
+        },
+    }
+    try:
+        data = (exact_json(result) + "\n").encode("utf-8", errors="backslashreplace")
+    except RecursionError as error:
+        raise builder.BuildError("Выбранный результат COM слишком глубоко вложен.") from error
+    safe_filename(args.output.name)
+    with TemporaryDirectory(prefix=".mira-native-input-", dir=args.output.parent) as temporary:
+        staged = Path(temporary) / "input.json"
+        staged.write_bytes(data)
+        try:
+            if os.name == "nt":
+                staged.rename(args.output)
+            else:
+                os.link(staged, args.output)
+        except FileExistsError as error:
+            raise builder.BuildError("Выходной файл уже существует.") from error
+    return {"output": str(args.output.absolute())}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
@@ -379,6 +446,11 @@ def main(argv: list[str] | None = None) -> int:
         for argument in required:
             command.add_argument(f"--{argument}", type=Path, required=True)
         command.set_defaults(action=action)
+    command = commands.add_parser("native-input", help="Подготовить вход песочницы из результата COM.")
+    command.add_argument("--capture", type=Path, required=True)
+    command.add_argument("--index", type=int, required=True, help="Индекс результата с нуля.")
+    command.add_argument("--output", type=Path, required=True)
+    command.set_defaults(action=native_input)
     args = parser.parse_args(argv)
     try:
         result = args.action(args)

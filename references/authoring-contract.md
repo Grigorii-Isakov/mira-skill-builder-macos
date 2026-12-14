@@ -9,6 +9,8 @@ source/
   skill.json
   ObjectModule.bsl
   tests.json
+  assets/                 # необязательно
+    <материал>.py
 ```
 
 Один каталог соответствует одному `skill_name`, одной версии и одному EPF. Не помещай в исходники токены, строки подключения, пользовательские данные, готовые клиентские выгрузки и машинные пути.
@@ -42,6 +44,7 @@ source/
 | `min_platform` | Минимальная платформа числовыми частями |
 | `extension_family` | `AI_Агент` |
 | `compatibility` | Целевые конфигурации и метаданные |
+| `assets` | Необязательные материалы для отдельной обработки результата в песочнице |
 | `dangerous` | Изменяет ли навык данные или выполняет опасное действие |
 | `external_mcp` | Разрешена ли дополнительная публикация во внешний MCP |
 | `require_confirmation` | Требуется ли подтверждение в нативном чате |
@@ -87,6 +90,12 @@ source/
 
 Прикладной навык использует `universal: false` и непустой `targets`. Target содержит точное техническое имя `configuration`, границы `min_release`/`max_release`, справочный `tested_through` и `required_metadata` с точными путями.
 
+- `tested_through` — релиз, на котором навык фактически проверен. Это справочная отметка, а не верхняя граница совместимости.
+- `min_release` указывай только при установленной включительной нижней границе; отсутствие поля означает, что нижняя граница не доказана.
+- `max_release` указывай только при установленной включительной верхней границе, например при подтверждённой несовместимости более нового релиза.
+
+Единственный успешный прогон подтверждает только `tested_through`. Он не даёт основания блокировать другие релизы через `min_release` или `max_release`. Не расширяй и не сужай диапазон по догадке: для другой версии отдельно проверь требуемые метаданные, публичные API и поведение навыка.
+
 Поддерживаемые корни пути: `Catalog`, `Document`, `InformationRegister`, `AccumulationRegister`, `AccountingRegister`, `Enumeration`, `CommonModule`. Для членов применяй `Attribute`, `TabularSection`, `Dimension`, `Resource`. Включай критичные объекты и фактически используемые поля.
 
 ## ObjectModule.bsl
@@ -111,6 +120,131 @@ source/
 Не рассчитывай на `operation_id`, соединения, workspace, capabilities или сервисы. Код должен принимать аргументы как `Структура`/`ФиксированнаяСтруктура` и, когда маршрут это допускает, как `Соответствие`/`ФиксированноеСоответствие`.
 
 Переноси все локальные helpers транзитивно. Не вызывай приватные методы прежнего общего модуля и не копируй реализацию типовых модулей. Разрешены платформа, публичные API конфигурации и подтверждённые экспортные методы Миры.
+
+## Python-материалы
+
+Для детерминированной постобработки полного результата EPF и создания файлов используй необязательные материалы `assets/*.py`. Это обычный EPF с материалами, без `bundle_version`, `pipeline` и `pipeline/processor.py`; не оформляй такой маршрут как `USER_SCRIPT`.
+
+В исходном `skill.json` поле `assets` — массив объектов:
+
+```json
+{
+  "path": "assets/<имя>.py",
+  "description": "Назначение и полный контракт отдельного применения материала."
+}
+```
+
+Сборщик поддерживает не более 20 материалов: каждый файл находится непосредственно в `assets/`, без вложенных каталогов, имеет ненулевой размер не более 1 МиБ, общий размер — не более 5 МиБ. В исходный manifest не добавляй `sha256` и `size_bytes`: сборщик вычисляет их и включает в итоговый manifest.
+
+В общем `description` навыка и в `assets[].description` укажи:
+
+- канонический `skill_name` и точный `asset_name` без префикса `assets/` для `skill_asset_stage`;
+- структуру полного нативного JSON-результата EPF, точный путь бизнес-payload, обязательные источники, статусы, периоды и отборы;
+- точную команду запуска, `cwd`, состав `sandbox_exec.input_paths` и правила имён выходов;
+- каждый выходной файл, его назначение, формат, MIME и необходимость отдельного `workspace_publish_file`;
+- поведение при неполных данных, ошибке отдельного источника и несовместимых параметрах.
+
+В начале самого `.py` продублируй короткий машинно-независимый контракт: ожидаемый JSON-вход, командную строку, создаваемые файлы и диагностический выход. Описание в материале не должно расходиться с manifest.
+
+BSL получает данные с правами пользователя и возвращает JSON-совместимый результат. Python только проверяет и преобразует переданный результат: не обращается к 1С, сети, секретам или локальным путям машины. Разные периоды, организации, отборы и варианты отчётов сохраняй отдельными источниками с их условиями; не склеивай строки и итоги несовместимых запросов.
+
+### Разбор входного JSON
+
+Материал обязан явно знать форму входа. Для шаблона EPF, который возвращает `Структура("value", PAYLOAD)`, локальная команда `mira.py native-input` восстанавливает из COM-capture соответствующую нативную оболочку workspace. Это утверждение не относится к произвольным ответам EPF, например к отдельной оболочке `table`: для них сначала установи фактический live-контракт. Не используй COM-capture напрямую и не снимай произвольное число вложенных полей `value` рекурсивно.
+
+Короткий переиспользуемый разбор трёх заранее заявленных форм:
+
+```python
+ERROR_STATUSES = {"error", "failed", "not_available"}
+NATIVE_SERVICE_TYPES = {
+    "data": str,
+    "value": dict,
+    "table": dict,
+    "documents": list,
+    "total": int,
+    "_source": dict,
+}
+
+def reject_error(container, layer):
+    if not isinstance(container, dict):
+        raise ValueError(f"INVALID_SCHEMA: {layer} должен быть объектом")
+    status = container.get("status")
+    if status is not None and not isinstance(status, str):
+        raise ValueError(f"INVALID_SCHEMA: неверный status в {layer}")
+    for flag in ("ok", "success"):
+        if flag in container and not isinstance(container[flag], bool):
+            raise ValueError(f"INVALID_SCHEMA: неверный {flag} в {layer}")
+    if "error" in container and container["error"] is not None \
+            and not isinstance(container["error"], (str, dict)):
+        raise ValueError(f"INVALID_SCHEMA: неверный error в {layer}")
+    if "errors" in container and container["errors"] is not None \
+            and not isinstance(container["errors"], (list, dict)):
+        raise ValueError(f"INVALID_SCHEMA: неверный errors в {layer}")
+    if (
+        status in ERROR_STATUSES
+        or container.get("ok") is False
+        or container.get("success") is False
+        or container.get("error")
+        or container.get("errors")
+    ):
+        raise ValueError(f"SOURCE_ERROR: {layer}")
+
+def require_payload(
+    document, shape, expected_schema, allowed_statuses, required_types
+):
+    reject_error(document, "root")
+
+    if shape == "payload":
+        payload = document
+    elif shape == "value":
+        if "value" not in document:
+            raise ValueError("INVALID_SCHEMA: отсутствует value")
+        payload = document["value"]
+    elif shape == "native":
+        for name, expected_type in NATIVE_SERVICE_TYPES.items():
+            if name not in document:
+                continue
+            value = document[name]
+            if not isinstance(value, expected_type) or (
+                name == "total" and isinstance(value, bool)
+            ):
+                raise ValueError(f"INVALID_SCHEMA: неверное поле {name}")
+        table = document.get("table")
+        if table is not None and (
+            not isinstance(table.get("columns"), list)
+            or not isinstance(table.get("rows"), list)
+            or type(table.get("total")) is not int
+        ):
+            raise ValueError("INVALID_SCHEMA: неверное поле table")
+        native_value = document.get("value")
+        reject_error(native_value, "value")
+        if "value" not in native_value:
+            raise ValueError("INVALID_SCHEMA: отсутствует value.value")
+        payload = native_value["value"]
+    else:
+        raise ValueError("INVALID_SCHEMA: неизвестная форма входа")
+
+    reject_error(payload, "payload")
+    if payload.get("schema") != expected_schema:
+        raise ValueError("INVALID_SCHEMA: неизвестная schema")
+    status = payload.get("status")
+    if not isinstance(status, str):
+        raise ValueError("INVALID_SCHEMA: status должен быть строкой")
+    if status not in allowed_statuses:
+        raise ValueError("INVALID_STATUS")
+    for name, expected_type in required_types.items():
+        if name not in payload or not isinstance(payload[name], expected_type):
+            raise ValueError(f"INVALID_SCHEMA: неверное поле {name}")
+    return payload
+```
+
+Передавай `shape`, точный `expected_schema`, `allowed_statuses` и `required_types` из контракта материала, а не определяй форму по количеству ключей `value`. Для фактической live-оболочки указанного шаблона и входа, созданного `native-input`, используй `shape="native"`; формы `payload` и `value` допустимы только для отдельно заявленных локальных тестов. Если разрешён `partial`, явно добавь его в `allowed_statuses` и сохрани предупреждения во всех выходах. Служебные `_source`, `data`, `table`, `documents` и `total` проверяй отдельно и не смешивай с бизнес-payload.
+
+Неполные данные не заменяй нулями. Материал должен либо завершиться диагностической ошибкой без публикации, либо явно вернуть `partial` и пометить ограничение в каждом созданном файле — согласно заявленному контракту. Сырые выгрузки, строки подключения и лишние персональные данные в выходы не включай.
+
+Проверь материал на повреждённом JSON, отсутствующем `value.value`, неверных типах служебных полей, запрещённом статусе, `success: false` и непустых `error`/`errors`. Такие входы должны завершаться ошибкой и не создавать обязательные выходы. Данные проверки остаются в локальном workspace и песочнице; не требуй их передачи хосту или внешнему сервису.
+
+Для HTML экранируй весь текст из данных, не добавляй исполняемый JavaScript, внешние ресурсы и небезопасную разметку. Для Excel не создавай макросы и внешние связи; недоверенные строки, начинающиеся с `=`, `+`, `-` или `@`, записывай как текст, если формула не является явно заданной частью доверенного шаблона.
 
 ## Результат и ошибки
 
@@ -138,4 +272,4 @@ EPF является доверенным административно уст�
 
 ## Версии
 
-Любое изменение BSL, описания, схемы, совместимости или флагов создаёт новую версию. По умолчанию повышай patch. Не заменяй содержимое уже выпущенного `artifact_id` и не меняй файл внутри проверенного ZIP.
+Любое изменение BSL, материала `assets/`, описания, схемы, совместимости или флагов создаёт новую версию. По умолчанию повышай patch. Не заменяй содержимое уже выпущенного `artifact_id` и не меняй файл внутри проверенного ZIP.
