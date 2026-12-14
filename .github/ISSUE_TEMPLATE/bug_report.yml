@@ -1,0 +1,63 @@
+name: Сообщить об ошибке
+description: Помогите воспроизвести сбой или неверный результат в Mira Skill Builder.
+title: "[Ошибка] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Проверьте [открытые вопросы](https://github.com/aiagent-cinimex/mira-skill-builder/issues) и добавьте подробности, если сбой уже описан.
+        **Это публичная форма.** Замените данные базы вымышленными. Удалите пароли, токены, строки подключения, имена серверов и персональные данные из текста и снимков экрана.
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Где возникла ошибка?
+      options:
+        - Установка или обновление
+        - Создание навыка в Codex
+        - Проверка исходников или сборка EPF
+        - Проверка через COM
+        - Обработка результата в Python или песочнице
+        - Упаковка или загрузка в Миру
+        - Запуск из чата 1С
+        - Другое или пока неясно
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия билдера
+      description: Укажите выбранную версию из resolve.py или версию в SKILL.md. Если установка не завершилась, укажите ссылку на выпуск.
+      placeholder: "Например, 0.2.3"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить?
+      description: Приведите короткий запрос или команду и шаги на учебных данных.
+      placeholder: |
+        1. Открыть новый чат в Codex.
+        2. Попросить подготовить навык…
+        3. Запустить проверку…
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Что получилось?
+      description: Укажите неверный результат или короткий обезличенный фрагмент ошибки.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Какой результат ожидали?
+      placeholder: Например, в чате должны появиться оба файла — HTML и Excel.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: В каком окружении это произошло?
+      description: Укажите только относящиеся к сбою версии ОС, Python, PowerShell, платформы 1С, конфигурации и расширения Миры.

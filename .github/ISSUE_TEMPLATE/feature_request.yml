@@ -1,0 +1,36 @@
+name: Предложить улучшение
+description: Расскажите, какую задачу вы хотите решать с помощью билдера.
+title: "[Предложение] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Похожую идею можно дополнить в [существующем обсуждении](https://github.com/aiagent-cinimex/mira-skill-builder/issues).
+        Для примеров используйте вымышленные данные. Не публикуйте секреты или сведения о рабочих базах.
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Что вы хотите сделать?
+      description: Опишите задачу и укажите, на каком этапе сейчас приходится делать что-то вручную.
+      placeholder: Например, после подготовки отчёта я вручную сравниваю заголовки колонок в двух файлах.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Как должен помочь билдер?
+      description: Приведите пример запроса или опишите ожидаемое поведение.
+      placeholder: Хочу, чтобы перед упаковкой билдер сверял названия и порядок колонок с образцом.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Как проверить, что улучшение работает?
+      placeholder: Если две колонки поменялись местами, проверка указывает их названия и позиции.
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Что ещё важно учесть?
+      description: Например, совместимость с определённой версией Миры или работа без доступа к сети.

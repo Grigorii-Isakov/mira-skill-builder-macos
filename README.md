@@ -34,3 +34,7 @@ python -m pip install "jsonschema>=4.23,<5" "cryptography>=41"
 Живая проверка пройдена на БП КОРП 3.0.202.14 с Мирой 1.0.4.90 и платформой 8.3.27.2342. Совместимость с другой базой проверяется отдельно. При отсутствии подтверждения можно подготовить исходники и уточнить доступный API.
 
 [Инструкция для Codex](SKILL.md) · [Контракт автора](references/authoring-contract.md) · [API Миры и отчёты](references/mira-api.md) · [Сборка и проверка](references/verification.md)
+
+## Участие в разработке
+
+[Сообщить об ошибке](https://github.com/aiagent-cinimex/mira-skill-builder/issues/new?template=bug_report.yml) · [Предложить улучшение](https://github.com/aiagent-cinimex/mira-skill-builder/issues/new?template=feature_request.yml) · [Правила разработки и проверки](CONTRIBUTING.md)
