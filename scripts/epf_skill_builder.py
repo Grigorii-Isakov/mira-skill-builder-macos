@@ -157,6 +157,11 @@ def read_log(log_path: Path) -> str:
 def run_platform(command: list[str], log_path: Path, *, cwd: Path = TOOL_ROOT) -> None:
     environment = os.environ.copy()
     environment.pop("MIRA_1C_CONNECTION", None)
+    environment.pop("MIRA_MAC_CONFIG", None)
+    if sys.platform == "darwin":
+        if not os.access("/usr/bin/sandbox-exec", os.X_OK):
+            raise BuildError("Для изолированной сборки нужен sandbox-exec.")
+        command = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network-outbound)", *command]
     completed = subprocess.run(
         command,
         cwd=str(cwd),
@@ -190,7 +195,7 @@ def ensure_service_ib(platform: Path, service_ib: Path) -> None:
         [
             str(platform),
             "CREATEINFOBASE",
-            f"File={service_ib.name};",
+            f'File="{service_ib}";' if sys.platform == "darwin" else f"File={service_ib.name};",
             "/DisableStartupMessages",
             "/DisableStartupDialogs",
             "/Out",
@@ -562,6 +567,7 @@ def build_epf(
         [
             str(platform),
             "DESIGNER",
+            *(["/DisableStartupDialogs", "/DisableStartupMessages"] if sys.platform == "darwin" else []),
             "/F",
             str(service_ib),
             "/LoadExternalDataProcessorOrReportFromFiles",

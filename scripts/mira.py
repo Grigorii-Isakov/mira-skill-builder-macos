@@ -111,7 +111,7 @@ def release_parts(value: str) -> tuple[int, ...]:
 
 
 def platform_release(executable: Path) -> tuple[int, ...]:
-    folder = executable.parent.parent.name
+    folder = executable.parent.name if sys.platform == "darwin" else executable.parent.parent.name
     if RELEASE.fullmatch(folder):
         return release_parts(folder)
     if os.name == "nt":
@@ -130,8 +130,12 @@ def platform_release(executable: Path) -> tuple[int, ...]:
 
 
 def platform_path(path: Path, minimum: str | None = None) -> tuple[Path, tuple[int, ...]]:
-    path = path.resolve()
-    if path.name.casefold() != "1cv8.exe" or not path.is_file():
+    path = path.expanduser().resolve()
+    if sys.platform == "darwin":
+        if (path.name != "1cv8" or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", path.parent.name)
+                or not path.is_file() or not os.access(path, os.X_OK)):
+            raise builder.BuildError("Укажите исполняемый файл 1cv8 в каталоге версии платформы вида 8.3.27.1234.")
+    elif path.name.casefold() != "1cv8.exe" or not path.is_file():
         raise builder.BuildError(f"Укажите существующий Конфигуратор 1cv8.exe: {path}")
     release = platform_release(path)
     if minimum and release < release_parts(minimum):
@@ -140,9 +144,18 @@ def platform_path(path: Path, minimum: str | None = None) -> tuple[Path, tuple[i
 
 
 def platforms(_args) -> dict:
-    root_folders = (os.environ.get("ProgramFiles", r"C:\Program Files"),
-                    os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-    paths = {path.resolve() for root in root_folders for path in (Path(root) / "1cv8").glob("*/bin/1cv8.exe")}
+    paths = set()
+    if sys.platform == "darwin":
+        for candidate in Path("/opt/1cv8").glob("*/1cv8"):
+            try:
+                paths.add(platform_path(candidate)[0])
+            except (builder.BuildError, OSError, RuntimeError):
+                continue
+    elif os.name == "nt":
+        for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+            root = os.getenv(variable)
+            if root:
+                paths.update(p.resolve() for p in (Path(root) / "1cv8").glob("*/bin/1cv8.exe"))
     explicit = os.getenv("ONEC_PLATFORM_EXE")
     if explicit:
         paths.add(platform_path(Path(explicit))[0])
@@ -157,6 +170,14 @@ def copy_files(source: Path, target: Path, names) -> None:
         destination = target / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(regular_file(source, name), destination)
+
+
+def doctor(args) -> dict:
+    import mira_macos
+    platform, version = platform_path(args.platform)
+    targets = mira_macos.preflight(platform, args.bases, args.config)
+    return {"preflight": "ok", "platform_version": ".".join(map(str, version)),
+            "idle": list(targets), "opened_1c": False}
 
 
 def validate(args) -> dict:
@@ -311,15 +332,13 @@ def verify(args) -> dict:
         test_snapshot = stage / "tests.json"
         runtime_data = json.dumps({"skill_name": manifest["skill_name"], "cases": cases}, ensure_ascii=False).encode("utf-8")
         test_snapshot.write_bytes(runtime_data)
-        results = run_com(snapshot, test_snapshot, platform, cases)
-        for case, actual in zip(cases, results, strict=True):
-            error = actual.get("error") if isinstance(actual, dict) else None
-            try:
-                if error is not None and (not isinstance(error, dict) or case["expect"]["mode"].strip() != "error"):
-                    raise ExpectationError("UNEXPECTED_EPF_ERROR", "Неожиданная ошибка навыка.")
-                compare_result(actual, error, case["expect"])
-            except (ExpectationError, ContractError) as exc:
-                raise builder.BuildError(f"Проверка «{case['id']}» не пройдена ({exc.code}).") from exc
+        environments = []
+        if sys.platform == "darwin":
+            import mira_macos
+            environments = mira_macos.run(snapshot, manifest, cases, platform, args.bases,
+                                          hashlib.sha256(test_data).hexdigest(), compare_cases, args.config)
+        else:
+            compare_cases(cases, run_com(snapshot, test_snapshot, platform, cases))
         if check_artifact(directory)[1] != digests or check_artifact(snapshot)[1] != digests:
             raise builder.BuildError("Артефакт изменился во время проверки.")
         if args.tests.read_bytes() != test_data or test_snapshot.read_bytes() != runtime_data:
@@ -329,11 +348,26 @@ def verify(args) -> dict:
                   "tests_sha256": hashlib.sha256(test_data).hexdigest(), "tests_total": total,
                   "tests_passed": total, "runtime_tests_passed": len(cases), "platform_version": ".".join(map(str, release)),
                   "verified_at": datetime.now(timezone.utc).isoformat()}
+        if sys.platform == "darwin":
+            record.update(backend=mira_macos.BACKEND, environments=environments)
+            mira_macos.check_receipt(record, manifest, args.tests, args.bases, test_cases)
         ready = stage / receipt.name
         ready.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         ready.replace(receipt)
     return {"verification": str(receipt), "artifact_id": manifest["artifact_id"],
-            "tests_passed": total, "runtime_tests_passed": len(cases)}
+            "tests_passed": total, "runtime_tests_passed": len(cases),
+            **({"environments": environments} if environments else {})}
+
+
+def compare_cases(cases, results):
+    for case, actual in zip(cases, results, strict=True):
+        error = actual.get("error") if isinstance(actual, dict) else None
+        try:
+            if error is not None and (not isinstance(error, dict) or case["expect"]["mode"].strip() != "error"):
+                raise ExpectationError("UNEXPECTED_EPF_ERROR", "Неожиданная ошибка навыка.")
+            compare_result(actual, error, case["expect"])
+        except (ExpectationError, ContractError) as exc:
+            raise builder.BuildError(f"Проверка «{case['id']}» не пройдена ({exc.code}).") from exc
 
 
 def package(args) -> dict:
@@ -348,6 +382,9 @@ def package(args) -> dict:
             or type(receipt.get("tests_passed")) is not int or count != receipt["tests_passed"]
             or type(runtime) is not int or not 1 <= runtime <= count):
         raise builder.BuildError("Нужна успешная проверка текущего манифеста, EPF и материалов.")
+    if sys.platform == "darwin":
+        import mira_macos
+        mira_macos.check_receipt(receipt, manifest, args.tests, args.bases, test_cases)
     archive_name = f"{manifest['skill_name']}-{manifest['version']}.zip"
     final = directory / archive_name
     if final.exists() or final.is_symlink():
@@ -363,6 +400,9 @@ def package(args) -> dict:
                                                builder.verify_assets(stage, manifest))
         if check_artifact(directory)[1] != digests or read_json(directory, "verification.json") != receipt:
             raise builder.BuildError("Артефакт или квитанция изменились во время упаковки.")
+        if sys.platform == "darwin":
+            mira_macos.check_receipt(receipt, manifest, args.tests, args.bases, test_cases)
+            mira_macos.check_zip(staged, digests)
         if os.name == "nt":
             staged.rename(final)
         else:
@@ -440,11 +480,21 @@ def native_input(args) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
-    for action, required in ((platforms, ()), (validate, ("source",)), (build, ("source", "platform", "output")),
-                             (verify, ("artifact", "tests", "platform")), (package, ("artifact",))):
+    actions = ((platforms, ()), (validate, ("source",)), (build, ("source", "platform", "output")),
+                             (verify, ("artifact", "tests", "platform")), (package, ("artifact",)))
+    if sys.platform == "darwin":
+        actions += ((doctor, ("platform",)),)
+    for action, required in actions:
         command = commands.add_parser(action.__name__)
         for argument in required:
             command.add_argument(f"--{argument}", type=Path, required=True)
+        if sys.platform == "darwin" and action in (verify, package, doctor):
+            if action in (verify, doctor):
+                command.add_argument("--config", type=Path, help="Локальный файл настроек тестовых баз JSON.")
+            command.add_argument("--bases", required=True, choices=["BP", "ERP"], nargs="+",
+                                 help="Файловые тестовые копии. Для обеих укажите BP ERP.")
+            if action is package:
+                command.add_argument("--tests", type=Path, required=True)
         command.set_defaults(action=action)
     command = commands.add_parser("native-input", help="Подготовить вход песочницы из результата COM.")
     command.add_argument("--capture", type=Path, required=True)
@@ -459,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{code}{error}", file=sys.stderr)
         return 1
     except subprocess.TimeoutExpired:
-        print("Превышено время ожидания платформы 1С или проверки через COM.", file=sys.stderr)
+        print("Истекло время ожидания 1С. Проверьте состояние задания до следующего запуска.", file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False))
     return 0
