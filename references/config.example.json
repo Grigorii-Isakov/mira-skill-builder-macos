@@ -1,0 +1,12 @@
+{
+  "BP": {
+    "test_copy": false,
+    "database": "~/1C-QA/Бухгалтерия",
+    "user": "Тест БП"
+  },
+  "ERP": {
+    "test_copy": false,
+    "database": "~/1C-QA/ERP",
+    "user": "Тест ERP"
+  }
+}
